@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Counter DApp</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f3f5f4; color: #17211d; font: 16px/1.5 system-ui, sans-serif; }
+  main { width: min(480px, calc(100vw - 32px)); box-sizing: border-box; background: #fff; border: 1px solid #d8dfdb; border-radius: 12px; padding: 28px; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  p { margin: 0; }
+  .muted { color: #56635d; font-size: 14px; overflow-wrap: anywhere; }
+  #count { font-size: 96px; font-weight: 700; line-height: 1.1; margin: 28px 0 0; font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 12px; margin: 28px 0 20px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; padding: 12px 18px; border-radius: 8px; border: 1px solid #14694a; background: #14694a; color: #fff; cursor: pointer; }
+  button.second { background: #fff; color: #14694a; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button:focus-visible, a:focus-visible { outline: 3px solid #7fc4a8; outline-offset: 2px; }
+  #status { min-height: 48px; overflow-wrap: anywhere; }
+  a { color: #14694a; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Counter DApp</h1>
+  <p class="muted">Contract on Sepolia: <a id="contract" target="_blank" rel="noopener"></a></p>
+  <p id="count" aria-live="polite">–</p>
+  <p class="muted">Current count</p>
+  <div class="row">
+    <button id="connect" class="second">Connect Wallet</button>
+    <button id="increment" disabled>Increment</button>
+  </div>
+  <p class="muted" id="account">Wallet not connected</p>
+  <p id="status" role="status"></p>
+</main>
+<script>
+const CONTRACT = "0x06384bDe8e5d2827a72923024F41612c61C148bb";
+const SEPOLIA = "0xaa36a7";            // chain ID 11155111
+const COUNT = "0x06661abd";            // count()
+const INCREMENT = "0xd09de08a";        // increment()
+const EXPLORER = "https://sepolia.etherscan.io";
+const $ = id => document.getElementById(id);
+let account = null;
+
+$("contract").textContent = CONTRACT;
+$("contract").href = EXPLORER + "/address/" + CONTRACT;
+
+const rpc = (method, params = []) => window.ethereum.request({ method, params });
+
+function setStatus(text, hash) {
+  $("status").textContent = text;
+  if (hash) {
+    const a = document.createElement("a");
+    a.href = EXPLORER + "/tx/" + hash; a.target = "_blank"; a.rel = "noopener"; a.textContent = hash;
+    $("status").append(" ", a);
+  }
+}
+
+async function readCount() {
+  const result = await rpc("eth_call", [{ to: CONTRACT, data: COUNT }, "latest"]);
+  $("count").textContent = BigInt(result).toString();
+}
+
+async function useSepolia() {
+  if (await rpc("eth_chainId") !== SEPOLIA)
+    await rpc("wallet_switchEthereumChain", [{ chainId: SEPOLIA }]);
+}
+
+function fail(e) {
+  setStatus(e.code === 4001 ? "Request rejected in the wallet." : "Error: " + (e.message || e));
+}
+
+$("connect").onclick = async () => {
+  if (!window.ethereum) return setStatus("MetaMask was not found. Open this page in the browser where it is installed.");
+  try {
+    [account] = await rpc("eth_requestAccounts");
+    await useSepolia();
+    await readCount();
+    $("account").textContent = "Connected: " + account;
+    $("connect").textContent = "Connected";
+    $("increment").disabled = false;
+    setStatus("Ready.");
+  } catch (e) { fail(e); }
+};
+
+$("increment").onclick = async () => {
+  $("increment").disabled = true;
+  try {
+    await useSepolia();
+    setStatus("Confirm the transaction in MetaMask.");
+    const hash = await rpc("eth_sendTransaction", [{ from: account, to: CONTRACT, data: INCREMENT }]);
+    setStatus("Waiting for confirmation:", hash);
+    let receipt = null;
+    while (!receipt) {
+      await new Promise(r => setTimeout(r, 2000));
+      receipt = await rpc("eth_getTransactionReceipt", [hash]);
+    }
+    if (receipt.status !== "0x1") setStatus("Transaction failed:", hash);
+    else { await readCount(); setStatus("Transaction confirmed:", hash); }
+  } catch (e) { fail(e); }
+  $("increment").disabled = false;
+};
+
+if (window.ethereum) window.ethereum.on?.("accountsChanged", () => location.reload());
+</script>
+</body>
+</html>
